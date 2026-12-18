@@ -1,0 +1,27 @@
+name: Ledger checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose
+        run: docker compose --profile test config --quiet
+      - name: Run pytest against isolated PostgreSQL
+        run: docker compose --profile test run --rm --build tests
+      - name: Check formatting and lint
+        run: |
+          docker compose --profile test run --rm --no-deps tests ruff format --no-cache --check app scripts tests alembic
+          docker compose --profile test run --rm --no-deps tests ruff check --no-cache app scripts tests alembic
+      - name: Exercise seeded API and migration
+        run: |
+          docker compose up --build -d --wait
+          docker compose run --rm --no-deps setup python -m alembic check
+          docker compose run --rm --no-deps setup python -m scripts.demo
+          docker compose exec -T api python -m scripts.verify_audit
+      - name: Stop temporary services
+        if: always()
+        run: docker compose --profile test down -v
